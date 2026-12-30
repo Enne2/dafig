@@ -203,6 +203,10 @@ il watch disegna i propri elementi ora/data sopra uno sfondo 240x240 scelto dall
   `md5` = md5 (32 hex lower) del PNG 240x240 dello sfondo, codificato **un nibble per byte**
   (`ByteUtils.toByte(char)`), non ASCII. Dopo upload il D2 eco il nuovo md5 nella query `0x39`.
   Sfondo predefinito di fabbrica = md5 tutto zero (inviare il layout con md5 zero lo ripristina).
+- **Attivazione**: dopo il completamento dell'upload (CRC ok, ack `6E 00 00 00 00`) il watch salva
+  lo sfondo ma NON lo mostra. Serve un comando di attivazione: sul D2 il cmd `0x19 [01]` commuta
+  al quadrante personalizzato — verificato live il 30/12/2026 (senza, l'upload completa ma lo schermo
+  resta invariato). Da Fit invia l'attivazione dopo il transfer (`sendDisplayWatchFace`, cmd `0x19`).
 
 ### Upload sfondo (protocollo `com.crrepa.n0.b`, compressione ORIGINAL)
 

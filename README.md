@@ -43,7 +43,8 @@ icone pixel 12x12, tema `LcdMidnight`).
 - schermata **FACCE**: quadrante personalizzato del watch (slot 0). Lettura layout (`0x39`), invio layout
   (`0x38`, md5 PNG in nibble), upload sfondo 240x240 + thumbnail 140x140 in RGB565 big-endian (154400 byte)
   con protocollo `n0.b`: `0x6E` lunghezza, `BA 01` lunghezza pacchetto (10240), richieste chunk `0x6E [idx BE2]`,
-  scrittura su `FEE6` a slice da 512 byte, verifica CRC-16 `FEEA` e ripristino sfondo predefinito (md5 zero).
+  scrittura su `FEE6` a slice da 512 byte, verifica CRC-16 `FEEA` e ripristino sfondo predefinito (md5 zero);
+  attivazione del quadrante con cmd `0x19 [01]` dopo il completamento dell'upload (verificato sul D2).
 
 ## Stile (tema) — segue Terminal Signal di default
 

@@ -1077,6 +1077,10 @@ class WatchBleClient private constructor(private val context: Context) {
             log("CRC watchface: atteso=$expected calcolato=$computed ok=$ok")
             sendCommand(MoyoungWatchface.CMD_TRANSFER_SIZE, MoyoungWatchface.transferCheckPayload(ok))
             if (ok) {
+                // Da Fit/wrist-canvas: the watch stores the background but renders it only
+                // after an activation command. On the D2 (customize slot 0) cmd 0x19 [1]
+                // switches to the custom face — verified live 30/12/2026.
+                sendCommand(0x19, byteArrayOf(1))
                 update {
                     it.copy(
                         watchfaceBusy = false,
