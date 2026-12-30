@@ -162,7 +162,7 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
                 .map { it.status == "PRONTO" && it.selected != null }
                 .distinctUntilChanged()
                 .collect { ready ->
-                    if (ready) {
+                    if (ready && client.shouldAutoSyncToday()) {
                         client.queryTodayHeartRate()
                         kotlinx.coroutines.delay(2500)
                         client.queryHistoryHeartRate()

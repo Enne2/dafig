@@ -210,6 +210,26 @@ fun SettingsScreen(
                             enabled = connected
                         )
                     }
+                    Spacer(Modifier.height(6.dp))
+                    var appRows by remember { mutableStateOf(NotificationForwarder.knownPackages(context)) }
+                    LcdText(text = "app al watch", size = 10, color = Lcd.dim)
+                    appRows.forEach { (pkg, label) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            LcdText(text = label, size = 10, modifier = Modifier.weight(1f))
+                            LcdSoftKey(
+                                label = if (NotificationForwarder.isAllowed(pkg)) "on" else "off",
+                                onClick = {
+                                    NotificationForwarder.setAppAllowed(context, pkg, !NotificationForwarder.isAllowed(pkg))
+                                    appRows = NotificationForwarder.knownPackages(context)
+                                },
+                                modifier = Modifier.width(56.dp),
+                                filled = false
+                            )
+                        }
+                    }
                     if (forwarded.value.isNotEmpty()) {
                         Spacer(Modifier.height(6.dp))
                         val fmt = DateTimeFormatter.ofPattern("HH:mm", Locale.ITALIAN)

@@ -45,8 +45,7 @@ class WatchService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        val prefs = getSharedPreferences("dafig", MODE_PRIVATE)
-        NotificationForwarder.enabled = prefs.getBoolean("forward_notifications", true)
+        NotificationForwarder.load(this)
         client = WatchBleClient.shared(this)
         createChannel()
         startForegroundCompat("avvio…")

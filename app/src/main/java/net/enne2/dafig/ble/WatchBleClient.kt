@@ -89,6 +89,19 @@ class WatchBleClient private constructor(private val context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("dafig", Context.MODE_PRIVATE)
     private var lastConnectAttempt = 0L
     private var lastScanAttempt = 0L
+    private var connectFailures = 0
+
+    /** Exponential backoff for background reconnect attempts (7s → 60s cap). */
+    private fun reconnectBackoffMs(): Long =
+        (7_000L * (1L shl connectFailures.coerceAtMost(3))).coerceAtMost(60_000L)
+
+    /** Auto-sync burst at most once per calendar day (not on every reconnect flap). */
+    fun shouldAutoSyncToday(): Boolean {
+        val today = System.currentTimeMillis() / 86_400_000L
+        if (prefs.getLong("last_sync_day", 0) == today) return false
+        prefs.edit().putLong("last_sync_day", today).apply()
+        return true
+    }
 
     init {
         debugInstance = this
@@ -272,7 +285,7 @@ class WatchBleClient private constructor(private val context: Context) {
 
     // ------------------------------------------------------------- connect
 
-    fun connect(address: String) {
+    fun connect(address: String, autoConnect: Boolean = false) {
         val a = adapter ?: return
         if (!a.isEnabled) {
             update { it.copy(status = "BLUETOOTH SPENTO") }
@@ -308,14 +321,15 @@ class WatchBleClient private constructor(private val context: Context) {
             )
         }
         log("Connessione a ${known.name} (${known.address})")
-        gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        gatt = device.connectGatt(context, autoConnect, gattCallback, BluetoothDevice.TRANSPORT_LE)
         mainHandler.postDelayed({
             if (_state.value.selected != null && _state.value.status == "CONNESSIONE…") {
                 log("Timeout connessione")
+                connectFailures++
                 closeGatt()
                 update { it.copy(status = "TIMEOUT CONNESSIONE") }
             }
-        }, 15_000)
+        }, 10_000)
     }
 
     private fun closeGatt() {
@@ -661,12 +675,14 @@ class WatchBleClient private constructor(private val context: Context) {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 log("Errore connessione status=$status")
+                connectFailures++
                 closeGatt()
                 update { it.copy(status = "ERRORE $status") }
                 return
             }
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 log("GATT connesso")
+                connectFailures = 0
                 update { it.copy(status = "SCOPERTA SERVIZI…") }
                 gattExecutor.execute { g.discoverServices() }
             } else {
@@ -1402,9 +1418,9 @@ class WatchBleClient private constructor(private val context: Context) {
         val now = android.os.SystemClock.elapsedRealtime()
         val address = prefs.getString("address", null)
         if (address != null) {
-            if (now - lastConnectAttempt < 6_000) return
+            if (now - lastConnectAttempt < reconnectBackoffMs()) return
             lastConnectAttempt = now
-            connect(address)
+            connect(address, autoConnect = true)
         } else {
             if (now - lastScanAttempt < 15_000) return
             lastScanAttempt = now

@@ -62,7 +62,8 @@ class DaFigNotificationListener : NotificationListenerService() {
         val appName = runCatching {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString()
         }.getOrDefault(sbn.packageName)
-        NotificationForwarder.forward(sbn.packageName, appName, title, text)
+        NotificationForwarder.noteSeen(sbn.packageName)
+        NotificationForwarder.forward(sbn.packageName, appName, title, text, n.category)
     }
 
     private fun firstNonEmpty(vararg values: CharSequence?): String =
