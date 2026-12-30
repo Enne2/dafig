@@ -75,6 +75,20 @@ class DebugCmdReceiver : BroadcastReceiver() {
             "wf_query" -> WatchBleClient.debugInstance?.queryWatchfaceCapabilities()
             "wf_upload" -> uploadTestWatchface(context)
             "wf_reset" -> WatchBleClient.debugInstance?.resetWatchface()
+            "wf_store" -> {
+                val dir = context.getExternalFilesDir(null) ?: context.filesDir
+                val file = java.io.File(dir, "wf_store.bin")
+                if (!file.exists()) {
+                    android.util.Log.e("DaFig", "wf_store: wf_store.bin mancante")
+                } else {
+                    val commit = intent.getIntExtra("commit", -1).takeIf { it >= 0 }
+                    WatchBleClient.debugInstance?.uploadStoreFace(
+                        file.readBytes(),
+                        commitId = commit,
+                        slot = intent.getIntExtra("slot", 13)
+                    )
+                }
+            }
 
         }
     }

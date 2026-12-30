@@ -143,6 +143,9 @@ class WatchBleClient private constructor(private val context: Context) {
     // Watchface upload state (protocol: see MoyoungWatchface / docs/PROTOCOL.md).
     private var wfBytes: ByteArray? = null
     private var wfPacketLen = 10240
+    private var wfStoreFid = 0
+    private var wfCommitId: Int? = null
+    private var wfSlot = 13
 
     // Heart-rate callbacks, wired by the ViewModel to the local repository.
     var onSeries: ((List<Int>) -> Unit)? = null
@@ -409,6 +412,17 @@ class WatchBleClient private constructor(private val context: Context) {
     }
 
     /** Starts a watchface background upload. pkg must come from MoyoungWatchface.buildBackgroundData. */
+    /** Store-format face upload (dawfu/wrist-canvas protocol): fid command, watch pulls chunks, CRC, then commit or slot select. */
+    fun uploadStoreFace(pkg: ByteArray, fid: Int = 0x74, commitId: Int? = null, slot: Int = 13) {
+        wfBytes = pkg
+        wfPacketLen = 10240
+        wfStoreFid = fid
+        wfCommitId = commitId
+        wfSlot = slot
+        log("Store upload $fid: ${pkg.size} byte")
+        sendCommand(fid, MoyoungWatchface.transferSizePayload(pkg.size))
+    }
+
     fun uploadWatchface(pkg: ByteArray, md5: String) {
         if (gatt == null) {
             update { it.copy(watchfaceMessage = "WATCH NON CONNESSO") }
@@ -887,6 +901,7 @@ class WatchBleClient private constructor(private val context: Context) {
             0xB4 -> handleWatchfaceSupportResponse(frame.payload)
             MoyoungWatchface.CMD_TRANSFER -> handleWatchfaceTransfer(frame.payload)
             MoyoungWatchface.CMD_TRANSFER_SIZE -> handleWatchfaceTransfer(frame.payload)
+            0x74 -> if (wfStoreFid != 0) handleWatchfaceTransfer(frame.payload)
         }
         if (frame.cmd == MoyoungProtocol.CMD_DEVICE_QUERY && frame.payload.isNotEmpty()) {
             val sub = frame.payload[0].toInt() and 0xFF
@@ -1077,10 +1092,19 @@ class WatchBleClient private constructor(private val context: Context) {
             log("CRC watchface: atteso=$expected calcolato=$computed ok=$ok")
             sendCommand(MoyoungWatchface.CMD_TRANSFER_SIZE, MoyoungWatchface.transferCheckPayload(ok))
             if (ok) {
-                // Da Fit/wrist-canvas: the watch stores the background but renders it only
-                // after an activation command. On the D2 (customize slot 0) cmd 0x19 [1]
-                // switches to the custom face — verified live 30/12/2026.
-                sendCommand(0x19, byteArrayOf(1))
+                if (wfStoreFid != 0) {
+                    // Store format: commit (DA Fit) or select slot (wrist-canvas default 13).
+                    val fid = wfStoreFid; wfStoreFid = 0
+                    val commit = wfCommitId; wfCommitId = null
+                    if (commit != null) {
+                        sendCommand(0xB4, byteArrayOf(0x11, ((commit ushr 8) and 0xFF).toByte(), (commit and 0xFF).toByte(), 0, 0, 1))
+                    } else {
+                        sendCommand(0x19, byteArrayOf(wfSlot.toByte()))
+                    }
+                } else {
+                    // Customize slot 0: cmd 0x19 [1] switches to the custom face — verified live 30/12/2026.
+                    sendCommand(0x19, byteArrayOf(1))
+                }
                 update {
                     it.copy(
                         watchfaceBusy = false,
