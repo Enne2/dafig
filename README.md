@@ -1,77 +1,86 @@
 # Da Fig
 
-App Android dedicata al solo smartwatch **D2** (Moyoung V2, firmware `MOY-B4E2-2.0.2`, JieLi),
-alternativa locale a Da Fit. Fase 1: nessun cloud, dati solo sul telefono. Fase 2: Nextcloud.
+<p align="center"><img src="docs/images/logo.png" alt="Da Fig icon" width="140"></p>
 
-Stile: LCD monocromatico di **Terminal Signal** (IBM Plex Mono + Silkscreen, cornici 1px,
-icone pixel 12x12, tema `LcdMidnight`).
+Android app for the **D2** smartwatch only (Moyoung V2, firmware `MOY-B4E2-2.0.2`, JieLi),
+a local alternative to Da Fit. Phase 1: no cloud, data stays on the phone. Phase 2: Nextcloud.
 
-## Stato: slice 1-6 (BLE, cuore, sonno, impostazioni, notifiche, quadrante)
+Style: monochrome LCD from **Terminal Signal** (IBM Plex Mono + Silkscreen, 1px frames,
+12×12 pixel icons, `LcdMidnight` theme).
 
-- scansione BLE con filtro su nome `D2` e service data `0x16` UUID `FEEA` (firmwareType, platform, chipId, function)
-- connessione GATT, MTU 512, notifiche `FEE3`/`FEE1`/`2A37`
-- lettura `2A29` produttore (`MOYOUNG-V2`), `2A28` revisione software, `2A24`/`2A27`/`2A25`, `2A19` batteria
-- comandi `5A 00` / `5A 01` / `5A 08` (nome protocollo, firmware watch, versione app)
-- schermata dispositivo con batteria a blocchi e log dei frame
-- schermata **IMPOSTA → NOTIFICHE**: accesso listener, interruttore inoltro, ultime notifiche inoltrate
-  (cmd `0x41`: tipi estesi 8 WhatsApp, 17 Gmail, 20 Outlook, 53 Teams, 14 Telegram, 12 Messenger, 11 altre app;
-  `0x1C 01` per abilitare "altre app"; estrazione testo da MessagingStyle/BigText/Gmail; pulsante test 5 tipi)
-- schermata **IMPOSTA**: schermo (timeout e fascia sveglia al polso), trova orologio (`0x61` telefono→watch, vibrazione/squillo),
-  trova telefono (`0x62` bidirezionale, suoneria+vibrazione),
-  sveglie (`B9`) e contatti (`F2`) gestiti in Room e sincronizzati col watch
-- schermata **SONNO**: richiesta notti `33 03`/`33 04`, parser fasi (leggero/profondo/REM/veglia),
-  linea temporale della notte, storico ultime 7 notti, salvataggio in Room (`sleep_segment`)
-- schermata **CUORE**: misura live (comando `6D 00`, notifiche `2A37`), serie di oggi a 5 minuti (`35 00..03`),
-  storico con timestamp (`AB 00`), salvataggio in Room (`heart_rate`) e grafico LCD della giornata
-- **icona app**: fico con orologio (adaptive icon colorato + livello monochrome Android 13; icona monocromatica
-  `ic_stat_dafig` per notifica/barra di stato e glifo nelle barre in alto delle schermate).
-- **volume e vibrazione**: all'avvio invia al watch volume massimo/attuale (0x67 0D/0C = 15/15), così le
-  notifiche si sentono. "Trova orologio" invia 0x61 (suoneria) + 8 impulsi di vibrazione 0x53 0C ogni 500 ms
-  (verificato sul D2: suona e vibra). Il comando 0xB8 (intensità vibrazione) non è supportato dal D2.
-  Mapping tipi notifica filtrato su quelli supportati dal D2 (0..15,17,31,128), fallback tipo 11
-  "altre app" per Outlook/Teams/app sconosciute (icona generica).
-- **schermo**: timeout 30 s (cmd 0x7D; valori 5..30 s, il D2 non supporta "sempre acceso") e sveglia al
-  polso/quick view attiva tutto il giorno 00:00-23:59 (cmd 0x18 + 0x72). Pannello SCHERMO in SETUP con
-  scelta 5/15/30 s, attiva/disattiva polso, fascia personalizzata da-a (HH:MM) e lettura stato;
-  applicati automaticamente all'avvio. Il pannello "obiettivo passi" è stato rimosso.
-- **feedback UI**: i tasti (LcdSoftKey) si invertono immediatamente mentre vengono premuti; i messaggi
-  di stato sono toast sovrapposti in alto (LcdToast) e non spostano più il layout.
-- **servizio in background** (`service/WatchService.kt`, foreground service `connectedDevice`): mantiene la
-  connessione BLE e l'inoltro notifiche con l'app chiusa/in background, riconnessione automatica ogni ~7 s,
-  notifica persistente "Da Fig · Watch connesso", avvio da `MainActivity`, dal listener e da `BootReceiver`
-  (BOOT_COMPLETED / MY_PACKAGE_REPLACED); richiede POST_NOTIFICATIONS.
-- schermata **FACCE**: quadrante personalizzato del watch (slot 0). Lettura layout (`0x39`), invio layout
-  (`0x38`, md5 PNG in nibble), upload sfondo 240x240 + thumbnail 140x140 in RGB565 big-endian (154400 byte)
-  con protocollo `n0.b`: `0x6E` lunghezza, `BA 01` lunghezza pacchetto (10240), richieste chunk `0x6E [idx BE2]`,
-  scrittura su `FEE6` a slice da 512 byte, verifica CRC-16 `FEEA` e ripristino sfondo predefinito (md5 zero);
-  attivazione del quadrante con cmd `0x19 [01]` dopo il completamento dell'upload (verificato sul D2).
-- **sync ora e fuso**: all'avvio della connessione invia cmd `0x31` (epoch 4 byte BE, orario locale letto come GMT+8,
-  + `0x08`) e cmd `0xBB` (`07 00` + offset fuso LE4), come Da Fit (`syncTime`/`sendCurrentTimezone`):
-  il watch si riallinea all'ora del telefono a ogni connessione.
-- **risparmio energetico BLE**: riconnessione in background con backoff esponenziale 7→60 s, `autoConnect=true`
-  (connessione passiva gestita dal sistema), timeout connessione 10 s; sync automatica HR/sonno una volta al giorno.
-- **notifiche per-app**: inoltro solo delle app abilitate (default opt-in: WhatsApp, Telegram, Messenger, Gmail,
-  Messaging) con toggle per app in IMPOSTA→NOTIFICHE; throttle Da Fit 600 ms per package (5 s WhatsApp)
-  e filtro categoria non-message per il tipo SMS.
-- **quadranti (formato "new" api 0x23)**: decodificato il formato dei quadranti cloud Da Fit
-  (`docs/WATCHFACE-NEW-FORMAT.md`: elemento per elemento, blobs RLE, upload store fid `0x74`, commit `B4 11`),
-  costruito e caricato sul D2 il quadrante "Digital Arc green" (sfondo verde, ora Silkscreen con `:`,
-  data su due righe, anello batteria, archi secondi/minuti/ore sul perimetro). Strumenti in `tools/moyoung-newformat/`.
+## Screenshots
 
-## Stile (tema) — segue Terminal Signal di default
+| Heart rate | Sleep | Settings |
+|---|---|---|
+| ![Heart rate](docs/images/screenshot-heart.jpg) | ![Sleep](docs/images/screenshot-sleep.jpg) | ![Settings](docs/images/screenshot-settings.jpg) |
 
-Da Fig supporta vari stili modificabili (palette: sfondo, inchiostro, accento, tenue):
+| Watchface | Style |
+|---|---|
+| ![Watchface](docs/images/screenshot-watchface.jpg) | ![Style](docs/images/screenshot-style.jpg) |
 
-- **default**: `follow` — legge il tema corrente di Terminal Signal dal ContentProvider
-  `content://com.minimo.launcher.theme/current` (colonne: theme, label, dark, background,
-  foreground, accent, dim, font, source) e si aggiorna ai cambi tramite ContentObserver.
-  Se il provider non è disponibile (Terminal Signal vecchio/non installato) usa il fallback
-  `LCD Midnight`.
-- **preset**: LCD Classic, LCD Midnight, LCD Amber, LCD Terminal, LCD Ice, LCD Paper,
-  Midnight, Dracula, Solarized Dark, Gruvbox (varianti chiare/scure come Terminal Signal).
-- **personalizzato**: 4 colori `#RRGGBB` modificabili dalla schermata **STILE** (da SETUP → cambia stile).
-- La scelta esplicita è salvata in SharedPreferences (`style_choice`): `follow`, `preset:<id>` o
-  `custom:<bg>,<ink>,<accent>,<dim>`. Cancellandola/`follow` si torna a seguire il launcher.
+## Status: slices 1-6 (BLE, heart rate, sleep, settings, notifications, watchface)
+
+- BLE scan filtered on name `D2` and service data `0x16` UUID `FEEA` (firmwareType, platform, chipId, function)
+- GATT connection, MTU 512, notifications `FEE3`/`FEE1`/`2A37`
+- reads `2A29` manufacturer (`MOYOUNG-V2`), `2A28` software revision, `2A24`/`2A27`/`2A25`, `2A19` battery
+- commands `5A 00` / `5A 01` / `5A 08` (protocol name, watch firmware, app version)
+- device screen with block battery and frame log
+- **SETTINGS → NOTIFICATIONS** screen: listener access, forwarding switch, latest forwarded notifications
+  (cmd `0x41`: extended types 8 WhatsApp, 17 Gmail, 20 Outlook, 53 Teams, 14 Telegram, 12 Messenger, 11 other apps;
+  `0x1C 01` to enable "other apps"; text extraction from MessagingStyle/BigText/Gmail; 5-type test button)
+- **SETTINGS** screen: screen (timeout and wrist-raise window), find watch (`0x61` phone→watch, ring/vibrate),
+  find phone (`0x62` bidirectional, ring+vibrate), alarms (`B9`) and contacts (`F2`) stored in Room and synced
+  with the watch
+- **SLEEP** screen: night queries `33 03`/`33 04`, stage parser (light/deep/REM/awake), night timeline,
+  last 7 nights history, stored in Room (`sleep_segment`)
+- **HEART** screen: live measurement (cmd `6D 00`, `2A37` notifications), today's 5-minute series (`35 00..03`),
+  timestamped history (`AB 00`), stored in Room (`heart_rate`) and LCD chart of the day
+- **app icon**: fig with clock (coloured adaptive icon + Android 13 monochrome layer; monochrome
+  `ic_stat_dafig` for notification/status bar and glyph in screen headers)
+- **volume and vibration**: at startup sends watch volume max/current (0x67 0D/0C = 15/15) so notifications
+  are audible. "Find watch" sends 0x61 (ring) + 8 vibration pulses 0x53 0C every 500 ms (verified on D2).
+  0xB8 (vibration intensity) is not supported by D2. Notification type mapping filtered to those supported
+  by D2 (0..15,17,31,128), fallback type 11 "other apps" for Outlook/Teams/unknown apps (generic icon).
+- **screen**: 30 s timeout (cmd 0x7D; values 5..30 s, D2 does not support "always on") and wrist-raise /
+  quick view full day 00:00-23:59 (cmd 0x18 + 0x72). SCREEN panel in SETTINGS: 5/15/30 s choice,
+  wrist on/off, custom from-to range (HH:MM), state read; applied automatically on connect.
+  The step-goal panel has been removed.
+- **UI feedback**: buttons (LcdSoftKey) invert immediately while pressed; status messages are toasts
+  overlaid on top (LcdToast) and no longer move the layout.
+- **background service** (`service/WatchService.kt`, foreground service `connectedDevice`): keeps the BLE
+  connection and notification forwarding alive with the app closed/in background, automatic reconnect every ~7 s,
+  persistent notification "Da Fig · Watch connesso", started from `MainActivity`, the listener and `BootReceiver`
+  (BOOT_COMPLETED / MY_PACKAGE_REPLACED); needs POST_NOTIFICATIONS.
+- **FACES** screen: watch custom watchface (slot 0). Layout read (`0x39`), layout send (`0x38`, md5 PNG in nibbles),
+  background upload 240x240 + thumbnail 140x140 in RGB565 big-endian (154400 bytes) with protocol `n0.b`:
+  `0x6E` length, `BA 01` packet length (10240), chunk requests `0x6E [idx BE2]`, writes to `FEE6` in 512-byte
+  slices, CRC-16 `FEEA` check and stock background restore (md5 zero); watchface activation with cmd `0x19 [01]`
+  after upload completion (verified on D2).
+- **time & timezone sync**: on every connection sends cmd `0x31` (4-byte BE epoch, local wall time read as GMT+8,
+  + `0x08`) and cmd `0xBB` (`07 00` + timezone offset LE4), like Da Fit (`syncTime`/`sendCurrentTimezone`).
+- **BLE power saving**: background reconnect with exponential backoff 7→60 s, `autoConnect=true` (passive
+  connection handled by the system), 10 s connection timeout; automatic HR/sleep sync at most once per day.
+- **per-app notifications**: forwards only enabled apps (opt-in default: WhatsApp, Telegram, Messenger, Gmail,
+  Messaging) with per-app toggles in SETTINGS→NOTIFICATIONS; Da Fit throttle 600 ms per package (5 s WhatsApp)
+  and non-message category filter for the SMS type.
+- **watchface format ("new" api 0x23)**: the Da Fit cloud watchface format was reverse-engineered
+  (`docs/WATCHFACE-NEW-FORMAT.md`: every element type, RLE blobs, store upload fid `0x74`, commit `B4 11`);
+  a "Digital Arc green" watchface was built and loaded on the D2 (green background, Silkscreen time with `:`,
+  two-line date, battery ring, seconds/minutes/hours arcs on the perimeter). Tools in `tools/moyoung-newformat/`.
+
+## Style (theme) — follows Terminal Signal by default
+
+Da Fig supports several switchable styles (palette: background, ink, accent, dim):
+
+- **default**: `follow` — reads the current Terminal Signal theme from the ContentProvider
+  `content://com.minimo.launcher.theme/current` (columns: theme, label, dark, background,
+  foreground, accent, dim, font, source) and updates on changes via ContentObserver.
+  If the provider is unavailable (old Terminal Signal / not installed) it falls back to `LCD Midnight`.
+- **presets**: LCD Classic, LCD Midnight, LCD Amber, LCD Terminal, LCD Ice, LCD Paper,
+  Midnight, Dracula, Solarized Dark, Gruvbox (light/dark variants like Terminal Signal).
+- **custom**: 4 editable `#RRGGBB` colours in the **STYLE** screen (from SETTINGS → change style).
+- The explicit choice is stored in SharedPreferences (`style_choice`): `follow`, `preset:<id>` or
+  `custom:<bg>,<ink>,<accent>,<dim>`. Clearing it / `follow` returns to following the launcher.
 
 ## Build
 
@@ -82,28 +91,28 @@ echo "sdk.dir=$HOME/Android/Sdk" > local.properties
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## Struttura
+## Structure
 
-| file | contenuto |
+| file | content |
 |---|---|
-| `ble/MoyoungProtocol.kt` | UUID, frame `FE EA <sizeHi> <sizeLo> <cmd> <payload>`, parser a reassemblaggio, advertisement |
-| `ble/WatchBleClient.kt` | scanner, connessione GATT, coda operazioni, lettura caratteristiche, log |
-| `DeviceViewModel.kt` | stato UI, ultimo indirizzo salvato in SharedPreferences |
-| `ui/DeviceScreen.kt` | schermata dispositivo in stile LCD |
-| `ui/theme/LcdStyle.kt` | componenti LCD portati da Terminal Signal (MIT), palette dinamica |
-| `style/AppStyle.kt`, `style/LauncherThemeClient.kt` | catalogo stili, colori personalizzati, lettura ContentProvider Terminal Signal |
-| `ui/StyleScreen.kt` | schermata STILE (segui launcher, preset, personalizzato) |
-| `service/WatchService.kt`, `service/BootReceiver.kt` | foreground service BLE + riconnessione, avvio al boot |
-| `data/HeartRate.kt`, `data/HeartRepository.kt` | entità Room `heart_rate`, DAO, repository |
-| `data/Sleep.kt` | entità Room `sleep_segment`, parser `P.a`, repository sonno |
-| `data/Settings.kt` | entità Room `alarm` e `contact` |
-| `notify/` | `DaFigNotificationListener` + `NotificationForwarder` (mappa package→tipo) |
-| `ble/MoyoungSettings.kt` | payload/parser sveglie, contatti, schermo/quick view |
-| `ui/SettingsScreen.kt` | schermata IMPOSTA |
-| `ui/HeartScreen.kt`, `ui/SleepScreen.kt`, `ui/ScreenTabs.kt` | schermate cuore/sonno e schede WATCH/CUORE/SONNO |
-| `ble/MoyoungWatchface.kt` | layout/upload quadrante, RGB565 BE, md5, CRC-16 |
-| `ui/WatchfaceScreen.kt` | schermata FACCE (photo picker, anteprima, progresso) |
-| `docs/PROTOCOL.md` | mappa del protocollo per le funzioni della fase 1 |
-| `docs/WATCHFACE-NEW-FORMAT.md` | formato quadranti "new" api 0x23 (elementi, blob, upload, lezioni) |
-| `tools/moyoung-newformat/` | codec blob RLE (`moyface.py`), builder quadrante (`face_n.py`), varianti colore (`make_face*.py`) |
-| `debug/DebugCmdReceiver.kt` | broadcast di debug (`net.enne2.dafig.DEBUG`) per comandi via adb (build debug) |
+| `ble/MoyoungProtocol.kt` | UUIDs, frame `FE EA <sizeHi> <sizeLo> <cmd> <payload>`, reassembly parser, advertisement |
+| `ble/WatchBleClient.kt` | scanner, GATT connection, operation queue, characteristic reads, log |
+| `DeviceViewModel.kt` | UI state, last address in SharedPreferences |
+| `ui/DeviceScreen.kt` | device screen in LCD style |
+| `ui/theme/LcdStyle.kt` | LCD components ported from Terminal Signal (MIT), dynamic palette |
+| `style/AppStyle.kt`, `style/LauncherThemeClient.kt` | style catalogue, custom colours, Terminal Signal ContentProvider |
+| `ui/StyleScreen.kt` | STYLE screen (follow launcher, preset, custom) |
+| `service/WatchService.kt`, `service/BootReceiver.kt` | BLE foreground service + reconnect, boot start |
+| `data/HeartRate.kt`, `data/HeartRepository.kt` | Room entity `heart_rate`, DAO, repository |
+| `data/Sleep.kt` | Room entity `sleep_segment`, parser `P.a`, sleep repository |
+| `data/Settings.kt` | Room entities `alarm` and `contact` |
+| `notify/` | `DaFigNotificationListener` + `NotificationForwarder` (package→type map, per-app filter, throttle) |
+| `ble/MoyoungSettings.kt` | payloads/parsers: alarms, contacts, screen/quick view, volume, time & timezone |
+| `ui/SettingsScreen.kt` | SETTINGS screen |
+| `ui/HeartScreen.kt`, `ui/SleepScreen.kt`, `ui/ScreenTabs.kt` | heart/sleep screens and WATCH/HEART/SLEEP tabs |
+| `ble/MoyoungWatchface.kt` | watchface layout/upload, RGB565 BE, md5, CRC-16 |
+| `ui/WatchfaceScreen.kt` | FACES screen (photo picker, preview, progress) |
+| `docs/PROTOCOL.md` | protocol map for phase 1 features |
+| `docs/WATCHFACE-NEW-FORMAT.md` | "new" watchface format api 0x23 (elements, blobs, upload, D2 lessons) |
+| `tools/moyoung-newformat/` | RLE blob codec (`moyface.py`), watchface builder (`face_n.py`), colour variants (`make_face*.py`) |
+| `debug/DebugCmdReceiver.kt` | debug broadcast (`net.enne2.dafig.DEBUG`) to drive commands via adb (debug build) |
