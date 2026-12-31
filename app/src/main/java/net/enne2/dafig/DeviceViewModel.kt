@@ -5,8 +5,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import net.enne2.dafig.ble.MoyoungWatchface
@@ -105,41 +103,30 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     init {
+        // Persistence happens in WatchBleClient (also with the UI closed); here only UI state.
         client.onSeries = { samples ->
-            viewModelScope.launch {
-                repository.saveSeries(samples)
-                refreshHeart()
-                _heart.update { it.copy(message = "SERIE OGGI SALVATA (${samples.count { v -> v in 40..200 }} CAMPIONI)") }
-            }
+            refreshHeart()
+            _heart.update { it.copy(message = "SERIE OGGI SALVATA (${samples.count { v -> v in 40..200 }} CAMPIONI)") }
         }
         client.onHistory = { records ->
-            viewModelScope.launch {
-                repository.saveHistory(records)
-                refreshHeart()
-                _heart.update { it.copy(message = "STORICO SALVATO (${records.size} MISURE)") }
-            }
+            refreshHeart()
+            _heart.update { it.copy(message = "STORICO SALVATO (${records.size} MISURE)") }
         }
         client.onOnce = { bpm ->
-            viewModelScope.launch {
-                repository.saveOnce(System.currentTimeMillis(), bpm)
-                refreshHeart()
-                _heart.update { it.copy(message = "MISURA SALVATA: ${bpm} BPM") }
-            }
+            refreshHeart()
+            _heart.update { it.copy(message = "MISURA SALVATA: ${bpm} BPM") }
         }
         client.onSleepDay = { dayIndex, segments ->
-            viewModelScope.launch {
-                val date = SleepRepository.sleepDateForDayIndex(dayIndex)
-                sleepRepository.saveDay(date, segments)
-                refreshSleep()
-                _sleep.update {
-                    it.copy(
-                        message = if (segments.isEmpty()) {
-                            "NESSUN SONNO REGISTRATO ($date)"
-                        } else {
-                            "SONNO SALVATO: ${segments.sumOf { s -> s.durationMin }} MIN"
-                        }
-                    )
-                }
+            refreshSleep()
+            val date = SleepRepository.sleepDateForDayIndex(dayIndex)
+            _sleep.update {
+                it.copy(
+                    message = if (segments.isEmpty()) {
+                        "NESSUN SONNO REGISTRATO ($date)"
+                    } else {
+                        "SONNO SALVATO: ${segments.sumOf { s -> s.durationMin }} MIN"
+                    }
+                )
             }
         }
         client.onWatchAlarms = { alarms ->
@@ -156,21 +143,6 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { refreshSettings() }
         styleClient.registerObserver(styleObserver)
         refreshStyle()
-        // Auto-sync once per connection, as soon as the startup handshake is done.
-        viewModelScope.launch {
-            client.state
-                .map { it.status == "PRONTO" && it.selected != null }
-                .distinctUntilChanged()
-                .collect { ready ->
-                    if (ready && client.shouldAutoSyncToday()) {
-                        client.queryTodayHeartRate()
-                        kotlinx.coroutines.delay(2500)
-                        client.queryHistoryHeartRate()
-                        kotlinx.coroutines.delay(1200)
-                        client.querySleepHistory()
-                    }
-                }
-        }
     }
 
     fun refreshHeart() {
@@ -188,6 +160,8 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
     fun queryTodaySeries() = client.queryTodayHeartRate()
 
     fun queryHistory() = client.queryHistoryHeartRate()
+
+    fun setHrAutoInterval(value: Int) = client.setHrAutoInterval(value)
 
     fun refreshSleep() {
         viewModelScope.launch {
@@ -502,6 +476,11 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         styleClient.unregisterObserver(styleObserver)
         stopPhoneRingLocal()
+        // Data callbacks belong to the UI; persistence is handled by WatchBleClient.
+        client.onSeries = null
+        client.onHistory = null
+        client.onOnce = null
+        client.onSleepDay = null
         // The BLE connection is owned by WatchService and stays alive in the background.
         super.onCleared()
     }

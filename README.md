@@ -33,8 +33,10 @@ Style: monochrome LCD from **Terminal Signal** (IBM Plex Mono + Silkscreen, 1px 
   with the watch
 - **SLEEP** screen: night queries `33 03`/`33 04`, stage parser (light/deep/REM/awake), night timeline,
   last 7 nights history, stored in Room (`sleep_segment`)
-- **HEART** screen: live measurement (cmd `6D 00`, `2A37` notifications), today's 5-minute series (`35 00..03`),
-  timestamped history (`AB 00`), stored in Room (`heart_rate`) and LCD chart of the day
+- **HEART** screen: live measurement (cmd `6D 00`, `2A37` notifications), automatic measurement interval
+  (Da Fit timing heart rate: cmd `0x1F` with 0/1/2/4/6 = off/5/10/20/30 min, state read with `0x2F` and
+  shown in the "battito automatico" panel), today's 5-minute series (`35 00..03`), timestamped history
+  (`AB 00`), stored in Room (`heart_rate`) and LCD chart of the day
 - **app icon**: fig with clock (coloured adaptive icon + Android 13 monochrome layer; monochrome
   `ic_stat_dafig` for notification/status bar and glyph in screen headers)
 - **volume and vibration**: at startup sends watch volume max/current (0x67 0D/0C = 15/15) so notifications
@@ -59,7 +61,9 @@ Style: monochrome LCD from **Terminal Signal** (IBM Plex Mono + Silkscreen, 1px 
 - **time & timezone sync**: on every connection sends cmd `0x31` (4-byte BE epoch, local wall time read as GMT+8,
   + `0x08`) and cmd `0xBB` (`07 00` + timezone offset LE4), like Da Fit (`syncTime`/`sendCurrentTimezone`).
 - **BLE power saving**: background reconnect with exponential backoff 7→60 s, `autoConnect=true` (passive
-  connection handled by the system), 10 s connection timeout; automatic HR/sleep sync at most once per day.
+  connection handled by the system), 10 s connection timeout; automatic data sync (HR series, HR history,
+  sleep) runs in the BLE client on every connection, throttled to 120 s like Da Fit `syncTodayHeartRate`,
+  so it also works with the app UI closed; the sync is marked done only after the series completes.
 - **per-app notifications**: forwards only enabled apps (opt-in default: WhatsApp, Telegram, Messenger, Gmail,
   Messaging) with per-app toggles in SETTINGS→NOTIFICATIONS; Da Fit throttle 600 ms per package (5 s WhatsApp)
   and non-message category filter for the SMS type.

@@ -55,6 +55,7 @@ fun HeartScreen(
     onMeasure: () -> Unit,
     onTodaySeries: () -> Unit,
     onHistory: () -> Unit,
+    onSetHrInterval: (Int) -> Unit,
     onRequestPermissions: () -> Unit
 ) {
     val connected = state.selected != null && state.status == "PRONTO"
@@ -152,6 +153,42 @@ fun HeartScreen(
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth()
                         )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                // Automatic heart-rate measurement interval (Da Fit timing heart rate, cmd 0x1F).
+                LcdFrame(modifier = Modifier.fillMaxWidth(), contentPadding = 8) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        PixelIcon(
+                            rows = PixelGlyph.SYNC.rows,
+                            color = Lcd.ink,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        LcdLabel(text = "battito automatico", size = 10, letterSpacing = 3)
+                        Spacer(Modifier.weight(1f))
+                        LcdText(
+                            text = state.hrAutoInterval?.let { net.enne2.dafig.ble.MoyoungSettings.hrIntervalLabel(it) } ?: "—",
+                            size = 10,
+                            color = Lcd.dim
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        net.enne2.dafig.ble.MoyoungSettings.HR_INTERVAL_VALUES.forEach { value ->
+                            LcdSoftKey(
+                                label = if (value == 0) "OFF" else "${value * 5}M",
+                                onClick = { onSetHrInterval(value) },
+                                modifier = Modifier.weight(1f),
+                                filled = state.hrAutoInterval == value,
+                                enabled = connected
+                            )
+                        }
                     }
                 }
 

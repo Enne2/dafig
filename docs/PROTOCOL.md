@@ -73,6 +73,8 @@ e verificati con log di traffico prima di scrivere il codice.
 | serie oggi (5 min) | `35 00`, poi `35 01..03` | cmd `0x35`, payload = `indice(1B) + 72 campioni`; 4 chunk = 288 campioni (24h × 5 min), 0 o fuori 40..200 = nessun dato |
 | storico con timestamp | `AB 00` | cmd `0xAB`, payload = `sub(00) + count? + record da 5 byte`: `bpm(1B)` + `timestamp u32 LE in secondi`; nessun record = payload `00 00` |
 | misura singola / live | `6D 00` (start), `6D FF` (stop) | durante la misura il watch invia **notifiche standard `2A37`** ~1/s (flags `0x06` = 8-bit + contact detected, es. `06 5F` → 95 bpm); ack di stop: cmd `0x6D` payload `FF` |
+| intervallo battito automatico (set) | `1F <valore>` | Da Fit `M4/n0.a(int)` → cmd `31` = `0x1F`, 1 byte: `0`=off, `1/2/4/6` = 5/10/20/30 min (`BandTimingHeartRateProvider.HEART_RATE_INTERVAL_ARRAY`, etichetta = valore × 5 min); `disableTimingMeasureHeartRate` = `0x1F 00` |
+| intervallo battito automatico (query) | `2F` senza payload | risposta cmd `0x2F`, payload 1 byte = valore (letto da `Y4/X.g`), callback `onTimingMeasure` |
 
 Note:
 - `0x36 00` (yesterday) e `B6 02 <day> <idx>` (timing HR history) vengono inviati da Da Fit ma sul D2 **non hanno risposto** nel log del 17/12: non implementati.
@@ -255,5 +257,9 @@ in `enqueueStartupOps` dopo `B4 10`.
 - I tentativi in background usano **`autoConnect=true`** (connessione passiva gestita dal controller);
   la connessione diretta resta solo dal flusso UI.
 - Timeout di connessione 10 s; chiusura GATT su errore.
-- Sync automatica HR/sonno all'avvio di una sessione ma **al massimo una volta al giorno**
-  (`shouldAutoSyncToday`, prefs `last_sync_day`).
+- Sync automatico dati implementato in `WatchBleClient` (non nel ViewModel): a ogni connessione `PRONTO`
+  invia `0x35 00`, poi `0xAB 00` e il sonno (`33 03`/`33 04`), con throttle 120 s come Da Fit
+  (`syncTodayHeartRate`). Il salvataggio in Room è nel client (scope IO proprio), così funziona anche con
+  l'app chiusa; il throttle viene aggiornato solo a serie completata (`finalizeSeries`).
+- Serie `0x35`: chunk mancante → retry mirato (max 2, timeout 4 s per chunk); allo scadere si salva quanto
+  arrivato (chunk mancanti = zeri, scartati da `saveSeries`). Storico `0xAB`: sub ≠ 0 viene solo loggato.

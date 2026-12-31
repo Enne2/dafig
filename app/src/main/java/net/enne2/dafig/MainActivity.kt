@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
                         onMeasure = viewModel::measureNow,
                         onTodaySeries = viewModel::queryTodaySeries,
                         onHistory = viewModel::queryHistory,
+                        onSetHrInterval = viewModel::setHrAutoInterval,
                         onRequestPermissions = { launcher.launch(neededPermissions()) }
                     )
                 } else if (tab == 2) {

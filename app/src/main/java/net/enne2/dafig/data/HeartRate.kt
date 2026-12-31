@@ -39,7 +39,7 @@ interface HeartRateDao {
     @Query("SELECT timestamp, bpm, source FROM heart_rate WHERE source = 'SERIES' AND timestamp >= :from AND timestamp < :to ORDER BY timestamp ASC")
     suspend fun seriesBetween(from: Long, to: Long): List<HrPoint>
 
-    @Query("SELECT timestamp, bpm, source FROM heart_rate WHERE source IN ('ONCE','HISTORY') ORDER BY timestamp DESC LIMIT :limit")
+    @Query("SELECT timestamp, bpm, source FROM heart_rate WHERE source IN ('ONCE','HISTORY','SERIES') ORDER BY timestamp DESC LIMIT :limit")
     suspend fun recentMeasurements(limit: Int): List<HrPoint>
 
     @Query("SELECT timestamp, bpm, source FROM heart_rate WHERE source = 'ONCE' ORDER BY timestamp DESC LIMIT 1")

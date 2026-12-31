@@ -179,4 +179,25 @@ object MoyoungSettings {
         val ok = payload[2].toInt() == 0
         return id to ok
     }
+
+    // ------------------------- automatic heart-rate measurement (Da Fit timing heart rate)
+
+    /**
+     * Raw watch values for the automatic HR interval: 0 = off, 1/2/4/6 = 5/10/20/30 minutes.
+     * Da Fit: BandTimingHeartRateProvider.HEART_RATE_INTERVAL_ARRAY = {1, 2, 4, 6}, label = value * 5 min.
+     * Set: cmd 0x1F [value]; query state: cmd 0x2F no payload -> response 0x2F [value].
+     */
+    val HR_INTERVAL_VALUES = intArrayOf(0, 1, 2, 4, 6)
+
+    fun hrIntervalLabel(value: Int): String = when (value) {
+        0 -> "OFF"
+        1 -> "5 MIN"
+        2 -> "10 MIN"
+        4 -> "20 MIN"
+        6 -> "30 MIN"
+        else -> "?"
+    }
+
+    fun hrIntervalPayload(value: Int): ByteArray =
+        byteArrayOf((if (value in HR_INTERVAL_VALUES) value else 0).toByte())
 }

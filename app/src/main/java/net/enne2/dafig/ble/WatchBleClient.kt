@@ -19,8 +19,15 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import net.enne2.dafig.data.DaFigDatabase
+import net.enne2.dafig.data.HeartRepository
+import net.enne2.dafig.data.SleepRepository
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -52,6 +59,7 @@ data class WatchState(
     val bonded: Boolean? = null,
     val measuring: Boolean = false,
     val liveHeartRate: Int? = null,
+    val hrAutoInterval: Int? = null,
     val hrBusy: String? = null,
     val sleepBusy: String? = null,
     val settingsBusy: String? = null,
@@ -95,13 +103,6 @@ class WatchBleClient private constructor(private val context: Context) {
     private fun reconnectBackoffMs(): Long =
         (7_000L * (1L shl connectFailures.coerceAtMost(3))).coerceAtMost(60_000L)
 
-    /** Auto-sync burst at most once per calendar day (not on every reconnect flap). */
-    fun shouldAutoSyncToday(): Boolean {
-        val today = System.currentTimeMillis() / 86_400_000L
-        if (prefs.getLong("last_sync_day", 0) == today) return false
-        prefs.edit().putLong("last_sync_day", today).apply()
-        return true
-    }
 
     init {
         debugInstance = this
@@ -158,6 +159,18 @@ class WatchBleClient private constructor(private val context: Context) {
     var onFindPhone: ((Boolean) -> Unit)? = null
 
     private val todayChunks = arrayOfNulls<ByteArray>(4)
+
+    // Persistence and auto-sync live in the client (not in the ViewModel), so they also work
+    // with the app UI closed while WatchService keeps the BLE link.
+    private val database = DaFigDatabase.get(context)
+    private val heartRepository = HeartRepository(database.heartRateDao())
+    private val sleepRepository = SleepRepository(database.sleepDao())
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var seriesRetries = 0
+    private var seriesTimeout: Runnable? = null
+    private var lastAutoSyncMs = 0L
+    private var autoSyncPending = false
+    private var autoSyncTimeout: Runnable? = null
     private var measureStopTask: Runnable? = null
     private var measureLastBpm: Int? = null
     private var findPulseTask: Runnable? = null
@@ -343,6 +356,8 @@ class WatchBleClient private constructor(private val context: Context) {
         activeWriteTimeout?.let { mainHandler.removeCallbacks(it) }
         activeWriteTimeout = null
         wfBytes = null
+        cancelSeriesTimeout()
+        cancelAutoSync()
         queue.clear()
         parser.reset()
         val g = gatt
@@ -455,9 +470,19 @@ class WatchBleClient private constructor(private val context: Context) {
     /** Today's 5-minute heart-rate series: 0x35 with chunk index 0..3 (72 samples each). */
     fun queryTodayHeartRate() {
         synchronized(todayChunks) { todayChunks.fill(null) }
+        seriesRetries = 0
         update { it.copy(hrBusy = "SERIE OGGI…") }
         log("Richiesta serie HR di oggi (35 00)")
         sendCommand(0x35, byteArrayOf(0x00))
+        scheduleSeriesTimeout()
+    }
+
+    /** Automatic HR measurement interval (Da Fit timing heart rate): cmd 0x1F [0/1/2/4/6]. */
+    fun setHrAutoInterval(value: Int) {
+        val raw = if (value in MoyoungSettings.HR_INTERVAL_VALUES) value else 0
+        update { it.copy(hrAutoInterval = raw) }
+        log("Intervallo HR automatico: ${MoyoungSettings.hrIntervalLabel(raw)} (1F %02X)".format(raw))
+        sendCommand(0x1F, MoyoungSettings.hrIntervalPayload(raw))
     }
 
     /** Timestamped single heart-rate measurements: 0xAB sub 0. */
@@ -865,6 +890,11 @@ class WatchBleClient private constructor(private val context: Context) {
             0x35 -> handleTodaySeriesChunk(frame.payload)
             0xAB -> handleHistoryHr(frame.payload)
             0x6D -> handleOnceHr(frame.payload)
+            0x2F -> {
+                val v = frame.payload.getOrNull(0)?.toInt()?.and(0xFF) ?: 0
+                log("RX 2F intervallo HR automatico=$v (${MoyoungSettings.hrIntervalLabel(v)})")
+                update { it.copy(hrAutoInterval = v) }
+            }
             0x33 -> handleHistoryDay(frame.payload)
             0xB9 -> handleAlarmResponse(frame.payload)
             0xF2 -> handleContactResponse(frame.payload)
@@ -940,28 +970,107 @@ class WatchBleClient private constructor(private val context: Context) {
         log("RX 35 indice=$index campioni=${samples.size}")
         if (index < 3) {
             sendCommand(0x35, byteArrayOf((index + 1).toByte()))
+            scheduleSeriesTimeout()
             return
         }
+        val missing = synchronized(todayChunks) { (0..3).filter { todayChunks[it] == null } }
+        if (missing.isEmpty()) {
+            finalizeSeries()
+        } else if (seriesRetries < SERIES_MAX_RETRIES) {
+            seriesRetries++
+            log("Serie HR: manca chunk ${missing.first()}, ritento ($seriesRetries)")
+            sendCommand(0x35, byteArrayOf(missing.first().toByte()))
+            scheduleSeriesTimeout()
+        } else {
+            finalizeSeries()
+        }
+    }
+
+    private fun scheduleSeriesTimeout() {
+        cancelSeriesTimeout()
+        val timeout = Runnable {
+            val missing = synchronized(todayChunks) { (0..3).filter { todayChunks[it] == null } }
+            if (missing.isEmpty()) return@Runnable
+            if (seriesRetries < SERIES_MAX_RETRIES && gatt != null) {
+                seriesRetries++
+                log("Timeout serie HR, richiedo chunk ${missing.first()} ($seriesRetries)")
+                sendCommand(0x35, byteArrayOf(missing.first().toByte()))
+                scheduleSeriesTimeout()
+            } else {
+                log("Serie HR incompleta (mancano ${missing.joinToString()})")
+                finalizeSeries()
+            }
+        }
+        seriesTimeout = timeout
+        mainHandler.postDelayed(timeout, SERIES_TIMEOUT_MS)
+    }
+
+    private fun cancelSeriesTimeout() {
+        seriesTimeout?.let { mainHandler.removeCallbacks(it) }
+        seriesTimeout = null
+    }
+
+    /** Saves whatever chunks arrived (missing chunks = zeros, skipped by the repository) and notifies the UI. */
+    private fun finalizeSeries() {
+        cancelSeriesTimeout()
         val all = ArrayList<Int>(288)
+        var received = 0
         synchronized(todayChunks) {
-            var missing = false
             for (i in 0..3) {
                 val chunk = todayChunks[i]
                 if (chunk == null) {
-                    missing = true
-                    break
+                    repeat(SERIES_CHUNK_LEN) { all.add(0) }
+                } else {
+                    received += chunk.size
+                    for (b in chunk) all.add(b.toInt() and 0xFF)
                 }
-                for (b in chunk) all.add(b.toInt() and 0xFF)
-            }
-            if (missing) {
-                log("Serie HR incompleta")
-                update { it.copy(hrBusy = null) }
-                return
             }
         }
-        log("Serie HR oggi completa: ${all.size} campioni")
+        while (all.size < 288) all.add(0)
+        if (all.size > 288) all.subList(288, all.size).clear()
+        val valid = all.count { it in 40..200 }
+        log("Serie HR oggi completa: ${all.size} campioni (ricevuti $received, validi $valid)")
         update { it.copy(hrBusy = null) }
-        onSeries?.invoke(all)
+        autoSyncSucceeded()
+        val snapshot = all.toList()
+        ioScope.launch {
+            heartRepository.saveSeries(snapshot)
+            mainHandler.post { onSeries?.invoke(snapshot) }
+        }
+    }
+
+    /** Auto-sync burst after the startup handshake: today series, history and sleep (throttled). */
+    private fun maybeAutoSync() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (autoSyncPending || seriesTimeout != null || _state.value.hrBusy != null) return
+        if (now - lastAutoSyncMs < AUTO_SYNC_MIN_INTERVAL_MS) return
+        if (gatt == null) return
+        autoSyncPending = true
+        log("Auto-sync dati watch (35 00, AB 00, 33)")
+        queryTodayHeartRate()
+        mainHandler.postDelayed({ if (gatt != null) queryHistoryHeartRate() }, 2500)
+        mainHandler.postDelayed({ if (gatt != null) querySleepHistory() }, 3700)
+        val timeout = Runnable {
+            if (autoSyncPending) {
+                autoSyncPending = false
+                log("Auto-sync scaduto senza serie completa")
+            }
+        }
+        autoSyncTimeout = timeout
+        mainHandler.postDelayed(timeout, AUTO_SYNC_TIMEOUT_MS)
+    }
+
+    private fun autoSyncSucceeded() {
+        lastAutoSyncMs = android.os.SystemClock.elapsedRealtime()
+        autoSyncPending = false
+        autoSyncTimeout?.let { mainHandler.removeCallbacks(it) }
+        autoSyncTimeout = null
+    }
+
+    private fun cancelAutoSync() {
+        autoSyncPending = false
+        autoSyncTimeout?.let { mainHandler.removeCallbacks(it) }
+        autoSyncTimeout = null
     }
 
     private fun handleAlarmResponse(payload: ByteArray) {
@@ -1159,13 +1268,20 @@ class WatchBleClient private constructor(private val context: Context) {
         val segments = net.enne2.dafig.data.SleepRepository.parseRecords(data)
         log("RX 33 sonno giorno -$dayIndex: ${segments.size} segmenti, ${segments.sumOf { it.durationMin }} min")
         update { it.copy(sleepBusy = null) }
-        onSleepDay?.invoke(dayIndex, segments)
+        ioScope.launch {
+            val date = SleepRepository.sleepDateForDayIndex(dayIndex)
+            sleepRepository.saveDay(date, segments)
+            mainHandler.post { onSleepDay?.invoke(dayIndex, segments) }
+        }
     }
 
     private fun handleHistoryHr(payload: ByteArray) {
         if (payload.isEmpty()) return
         val sub = payload[0].toInt() and 0xFF
-        if (sub != 0) return
+        if (sub != 0) {
+            log("RX AB sub=$sub ignorato (${payload.size} byte)")
+            return
+        }
         val records = ArrayList<Pair<Long, Int>>()
         var i = 2
         while (i + 4 < payload.size) {
@@ -1179,7 +1295,10 @@ class WatchBleClient private constructor(private val context: Context) {
         }
         log("RX AB storico: ${records.size} misure")
         update { it.copy(hrBusy = null) }
-        onHistory?.invoke(records)
+        ioScope.launch {
+            if (records.isNotEmpty()) heartRepository.saveHistory(records)
+            mainHandler.post { onHistory?.invoke(records) }
+        }
     }
 
     private fun handleOnceHr(payload: ByteArray) {
@@ -1189,7 +1308,13 @@ class WatchBleClient private constructor(private val context: Context) {
         if (payload.size == 1) {
             cancelMeasureTimeout()
             update { it.copy(measuring = false, liveHeartRate = if (bpm in 30..220) bpm else null) }
-            if (bpm in 30..220) onOnce?.invoke(bpm)
+            if (bpm in 30..220) {
+                val now = System.currentTimeMillis()
+                ioScope.launch {
+                    heartRepository.saveOnce(now, bpm)
+                    mainHandler.post { onOnce?.invoke(bpm) }
+                }
+            }
         } else {
             update { it.copy(liveHeartRate = if (bpm in 30..220) bpm else it.liveHeartRate) }
         }
@@ -1255,6 +1380,8 @@ class WatchBleClient private constructor(private val context: Context) {
             queue.add(Op.Write(MoyoungProtocol.CHAR_WRITE, MoyoungProtocol.encode(0x8D, ByteArray(0))))
             queue.add(Op.Write(MoyoungProtocol.CHAR_WRITE, MoyoungProtocol.encode(0x28, ByteArray(0))))
             queue.add(Op.Write(MoyoungProtocol.CHAR_WRITE, MoyoungProtocol.encode(0x82, ByteArray(0))))
+            // Automatic heart-rate measurement interval (Da Fit queryTimingMeasureHeartRate: cmd 0x2F).
+            queue.add(Op.Write(MoyoungProtocol.CHAR_WRITE, MoyoungProtocol.encode(0x2F, ByteArray(0))))
             nextOp()
         }
     }
@@ -1278,6 +1405,7 @@ class WatchBleClient private constructor(private val context: Context) {
                 update { it.copy(status = "PRONTO") }
                 log("Inizializzazione completata")
             }
+            maybeAutoSync()
             return
         }
         val ok = when (op) {
@@ -1460,6 +1588,15 @@ class WatchBleClient private constructor(private val context: Context) {
     }
 
     companion object {
+        /** Heart-rate series: 4 chunks x 72 samples, timeout/retry while waiting for missing chunks. */
+        private const val SERIES_CHUNK_LEN = 72
+        private const val SERIES_TIMEOUT_MS = 4_000L
+        private const val SERIES_MAX_RETRIES = 2
+
+        /** Auto data sync after connection: throttled like Da Fit (syncTodayHeartRate, 120 s). */
+        private const val AUTO_SYNC_MIN_INTERVAL_MS = 120_000L
+        private const val AUTO_SYNC_TIMEOUT_MS = 20_000L
+
         @Volatile
         private var sharedInstance: WatchBleClient? = null
 
