@@ -34,7 +34,7 @@ Pixel = 3 byte [alpha, RGB565 hi, lo]. Codec: `tools/moyoung-newformat/moyface.p
 | 0x02 | TimeNum | 34 | set[4] (H1,H2,M1,M2), xy[4], padding[12] |
 | 0x04 | DayName | 63 | n_type, x, y, 7 owh (LUN..DOM / SUN..SAT) |
 | 0x05 | BatteryFill | var 31-45 | prefisso 20B (x,y,owh,02 02, dim, 03 01) + coda stile+xy+owh |
-| 0x06 | HeartRateNum | 26 | set, align, x, y, 18 zeri |
+| 0x06 | HeartRateNum | 26 | set, align, x, y, 18 zeri — sul D2 il valore compare solo dopo una misura (manuale `0x6D` o automatica): a quadrante appena caricato resta vuoto fino alla misura successiva |
 | 0x07 | StepsNum | 26 | set, align, x, y, 18 zeri |
 | 0x08 | (punto decimale) | 42 | sub, flag, x, y, 24 zeri, 1 owh, 2 zeri |
 | 0x09 | KCalNum | 17 | set, align, x, y, 9 zeri |
@@ -83,8 +83,8 @@ Note: `align`: 0=sinistra, 1=destra, 2=centro, 3=esplicito. DayNum/MonthNum: ste
 - base Elegant Tempo (api 35); sfondo verde disegnato (cerchio #061006 + anello perimetro r=108 #1D3A24);
 - ora 24×32 Silkscreen (set 5/6) su una riga, due punti `:` come Image 0x00 (TimeNum);
 - data su due righe: `GIO 30` (0x04+0x0d) / `DIC 2026` (0x0e+0x10), Silkscreen 10px, cifre 8×10 (set 0);
-- batteria: 0x15 in basso + anello concentrico 0x12 (sub=6, 11 frame 240×240, r=94, #7EE787);
-- battito 0x06 in basso;
+- batteria: 0x15 a (112,164) + anello concentrico 0x12 (sub=6, 11 frame 240×240, r=94, #7EE787);
+- battito 0x06 a (112,182), set 3 (stesse cifre della batteria, 7×14, DIM), align 0: sotto la percentuale;
 - tre archi verdi sul perimetro (TimeHand r=108, spessore 6), ordine secondi (12°, #3FB950) →
   minuti (6°, #7EE787) → ore (4°, #C8FFC8);
 - cap 0x00, kcal, passi e meteo spostati fuori schermo.
