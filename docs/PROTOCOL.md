@@ -233,3 +233,27 @@ Dal log Da Fit 13:27-13:28 il download di un quadrante store (file `.bin` Moyoun
 con cmd `0x74` payload `[idxHi, idxLo]` (stesso schema di `0x6E`), dati grezzi del file su `FEE6`, chiusura
 `74 FF FF <crcHi> <crcLo>` → risposta `74 00 00 00 00`. Attivazione: cmd `0xB4` payload
 `[0x11, id LE4, (flag se multipli)]` e cmd `0x19` payload `[indice lista 1-based]` (es. `07`).
+
+## Sincronizzazione ora e fuso (verificato sul D2)
+
+Da Fit `syncTime()` + `sendCurrentTimezone()` (`M4/C0.b`, `M4/C0.c`), inviati in `handleConnected`:
+
+- **cmd `0x31`** payload 5 byte: `u32 BE epoch_sec` + `0x08`. L'epoch è l'orario locale del telefono
+  *letto come GMT+8* (Da Fit formatta `yyyy-MM-dd HH:mm:ss` in locale e fa il parse con TZ `GMT+8`).
+  Esempio: locale 2026-12-31 01:29 CET → 1798651745 → `31 6B 35 3F 61 08`.
+- **cmd `0xBB`** (byte -69 = 0xBB) payload 6 byte: `07 00` + `i32 LE offset_secondi` del fuso
+  (`TimeZone.getDefault().getOffset(now)/1000`; Europe/Rome CET = 3600 → `07 00 10 0E 00 00`).
+
+Senza questi due comandi il watch tiene l'ora del proprio RTC e si disallinea: Da Fig li invia
+in `enqueueStartupOps` dopo `B4 10`.
+
+## Riconnessione e risparmio energetico (implementato in Da Fig)
+
+- `WatchService` chiama `ensureConnected()` ogni 7 s; quando disconnesso tenta la connessione con
+  **backoff esponenziale 7 → 14 → 28 → 60 s** (`reconnectBackoffMs`, contatore `connectFailures`,
+  azzerato a connessione riuscita).
+- I tentativi in background usano **`autoConnect=true`** (connessione passiva gestita dal controller);
+  la connessione diretta resta solo dal flusso UI.
+- Timeout di connessione 10 s; chiusura GATT su errore.
+- Sync automatica HR/sonno all'avvio di una sessione ma **al massimo una volta al giorno**
+  (`shouldAutoSyncToday`, prefs `last_sync_day`).

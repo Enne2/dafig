@@ -45,6 +45,18 @@ icone pixel 12x12, tema `LcdMidnight`).
   con protocollo `n0.b`: `0x6E` lunghezza, `BA 01` lunghezza pacchetto (10240), richieste chunk `0x6E [idx BE2]`,
   scrittura su `FEE6` a slice da 512 byte, verifica CRC-16 `FEEA` e ripristino sfondo predefinito (md5 zero);
   attivazione del quadrante con cmd `0x19 [01]` dopo il completamento dell'upload (verificato sul D2).
+- **sync ora e fuso**: all'avvio della connessione invia cmd `0x31` (epoch 4 byte BE, orario locale letto come GMT+8,
+  + `0x08`) e cmd `0xBB` (`07 00` + offset fuso LE4), come Da Fit (`syncTime`/`sendCurrentTimezone`):
+  il watch si riallinea all'ora del telefono a ogni connessione.
+- **risparmio energetico BLE**: riconnessione in background con backoff esponenziale 7→60 s, `autoConnect=true`
+  (connessione passiva gestita dal sistema), timeout connessione 10 s; sync automatica HR/sonno una volta al giorno.
+- **notifiche per-app**: inoltro solo delle app abilitate (default opt-in: WhatsApp, Telegram, Messenger, Gmail,
+  Messaging) con toggle per app in IMPOSTA→NOTIFICHE; throttle Da Fit 600 ms per package (5 s WhatsApp)
+  e filtro categoria non-message per il tipo SMS.
+- **quadranti (formato "new" api 0x23)**: decodificato il formato dei quadranti cloud Da Fit
+  (`docs/WATCHFACE-NEW-FORMAT.md`: elemento per elemento, blobs RLE, upload store fid `0x74`, commit `B4 11`),
+  costruito e caricato sul D2 il quadrante "Digital Arc green" (sfondo verde, ora Silkscreen con `:`,
+  data su due righe, anello batteria, archi secondi/minuti/ore sul perimetro). Strumenti in `tools/moyoung-newformat/`.
 
 ## Stile (tema) — segue Terminal Signal di default
 
@@ -92,3 +104,6 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | `ble/MoyoungWatchface.kt` | layout/upload quadrante, RGB565 BE, md5, CRC-16 |
 | `ui/WatchfaceScreen.kt` | schermata FACCE (photo picker, anteprima, progresso) |
 | `docs/PROTOCOL.md` | mappa del protocollo per le funzioni della fase 1 |
+| `docs/WATCHFACE-NEW-FORMAT.md` | formato quadranti "new" api 0x23 (elementi, blob, upload, lezioni) |
+| `tools/moyoung-newformat/` | codec blob RLE (`moyface.py`), builder quadrante (`face_n.py`), varianti colore (`make_face*.py`) |
+| `debug/DebugCmdReceiver.kt` | broadcast di debug (`net.enne2.dafig.DEBUG`) per comandi via adb (build debug) |

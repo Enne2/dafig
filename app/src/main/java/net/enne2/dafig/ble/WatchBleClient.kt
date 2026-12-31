@@ -1233,6 +1233,9 @@ class WatchBleClient private constructor(private val context: Context) {
             queue.add(Op.Write(MoyoungProtocol.CHAR_WRITE, MoyoungProtocol.encode(MoyoungWatchface.CMD_LAYOUT_QUERY, MoyoungWatchface.layoutQueryPayload())))
             queue.add(Op.Write(MoyoungProtocol.CHAR_WRITE, MoyoungProtocol.encode(MoyoungWatchface.CMD_INFO, byteArrayOf(0x02))))
             queue.add(Op.Write(MoyoungProtocol.CHAR_WRITE, MoyoungProtocol.encode(0xB4, byteArrayOf(0x10))))
+            // Time and timezone sync (Da Fit syncTime/sendCurrentTimezone: cmd 0x31 + cmd 0xBB).
+            queue.add(Op.Write(MoyoungProtocol.CHAR_WRITE, MoyoungProtocol.encode(0x31, MoyoungSettings.timePayload())))
+            queue.add(Op.Write(MoyoungProtocol.CHAR_WRITE, MoyoungProtocol.encode(0xBB, MoyoungSettings.timezonePayload())))
             queue.add(Op.Write(MoyoungProtocol.CHAR_WRITE, MoyoungProtocol.encode(0x1C, MoyoungSettings.otherMessageStatePayload(true))))
             // Make notification alerts audible and vibration strong on the watch.
             val audio = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager

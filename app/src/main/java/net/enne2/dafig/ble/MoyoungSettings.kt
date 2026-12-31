@@ -46,6 +46,29 @@ object MoyoungSettings {
      * Cmd 0x72: quick view active period. Set payload is four raw bytes
      * (startH, startM, endH, endM); the query response uses two LE minutes (Moyoung quirk).
      */
+    /** Cmd 0x31: current time, 4-byte BE epoch (local wall clock parsed as GMT+8, as Da Fit C0.b) + 0x08. */
+    fun timePayload(now: java.util.Date = java.util.Date()): ByteArray {
+        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+        val wall = sdf.format(now)
+        sdf.timeZone = java.util.TimeZone.getTimeZone("GMT+8")
+        val millis = sdf.parse(wall)?.time ?: now.time
+        val secs = millis / 1000
+        return byteArrayOf(
+            ((secs ushr 24) and 0xFF).toByte(), ((secs ushr 16) and 0xFF).toByte(),
+            ((secs ushr 8) and 0xFF).toByte(), (secs and 0xFF).toByte(), 0x08
+        )
+    }
+
+    /** Cmd 0xBB: timezone, payload 0x07 0x00 + signed 32-bit LE offset seconds (Da Fit C0.c). */
+    fun timezonePayload(): ByteArray {
+        val off = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000
+        return byteArrayOf(
+            0x07, 0x00,
+            (off and 0xFF).toByte(), ((off shr 8) and 0xFF).toByte(),
+            ((off shr 16) and 0xFF).toByte(), ((off shr 24) and 0xFF).toByte()
+        )
+    }
+
     fun quickViewRangePayload(startHour: Int = 0, startMinute: Int = 0, endHour: Int = 23, endMinute: Int = 59): ByteArray =
         byteArrayOf(
             startHour.coerceIn(0, 23).toByte(),
